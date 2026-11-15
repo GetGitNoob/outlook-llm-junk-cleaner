@@ -396,7 +396,7 @@ def classify_fakewin(message, model=None):
 
 
 
-    prompt = "/no_think\nKlassifiziere die folgende E-Mail als SPAM oder OK.\n\nAntworte am Ende mit exakt einer Zeile:\nKLASSIFIKATION: SPAM\noder\nKLASSIFIKATION: OK\n\nE-Mail:\nVon: " + sender + "\nDomain: " + domain + "\nBetreff: " + subject + "\nText: " + mail_text + "\n\nKLASSIFIKATION:"
+    prompt = "/no_think\nKlassifiziere die folgende E-Mail als SPAM oder OK.\n\nWichtig: Diese Mail wurde bereits von Outlook als Junk markiert. Unerlaubte Massenwerbung gilt als SPAM - dazu zaehlen Rabatt- und Verkaufsaktionen, Knappheits-Claims (z. B. 'nur 100 Kunden', 'limitierte Aktion', 'nur bis ...'), Gutschein- und Bonuskoeder, Produktmarketing und Werbe-Newsletter, die nicht eindeutig abonniert wurden. Nur echte persoenliche Korrespondenz oder nachweislich individuell adressierte Nachrichten sind OK.\n\nAntworte am Ende mit exakt einer Zeile:\nKLASSIFIKATION: SPAM\noder\nKLASSIFIKATION: OK\n\nE-Mail:\nVon: " + sender + "\nDomain: " + domain + "\nBetreff: " + subject + "\nText: " + mail_text + "\n\nKLASSIFIKATION:"
 
 
 
