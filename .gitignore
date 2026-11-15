@@ -1,0 +1,18 @@
+# Secrets & credentials - never commit
+config.json
+token_cache.bin
+bridge_token
+
+# Runtime data / logs
+fakewin_scan_log.jsonl
+stats.json
+*.log
+
+# Environment
+venv/
+__pycache__/
+*.pyc
+
+# Backups
+*.bak
+*.bak-*
