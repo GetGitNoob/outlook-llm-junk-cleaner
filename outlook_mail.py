@@ -193,6 +193,42 @@ def update_stats(blocklist_deleted=0, ai_moved_to_trash=0):
     stats["runs"] += 1
     stats["last_run"] = datetime.now(timezone.utc).isoformat()
     save_stats(stats)
+    push_stats_to_ha(stats)
+
+
+def push_stats_to_ha(stats):
+    """Schreibt den Zaehler in einen persistenten HA-Helfer (input_number).
+
+    HA speichert input_number-Werte ueber Neustarts (restore_state); der
+    Template-Sensor sensor.odin_mail_spam_counter liest den Helfer. Dadurch
+    bleibt der Wert sichtbar, auch wenn Odin aus ist.
+    """
+    try:
+        cfg = load_config()
+    except SystemExit:
+        cfg = {}
+    url = (os.environ.get("OUTLOOK_MAIL_HA_URL") or cfg.get("ha_url") or "").rstrip("/")
+    token = os.environ.get("OUTLOOK_MAIL_HA_TOKEN") or cfg.get("ha_token") or ""
+    helper = (
+        os.environ.get("OUTLOOK_MAIL_HA_HELPER")
+        or cfg.get("ha_helper_entity")
+        or "input_number.odin_mail_spam_counter_raw"
+    )
+    if not url or not token:
+        return False
+    try:
+        r = requests.post(
+            f"{url}/api/services/input_number/set_value",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"entity_id": helper, "value": int(stats.get("total_handled", 0))},
+            timeout=10,
+        )
+        r.raise_for_status()
+        return True
+    except requests.RequestException as exc:
+        print(f"WARNUNG: HA-Push fehlgeschlagen ({url}): {exc}")
+        return False
+
 
 def show_stats(json_output=False):
     stats = load_stats()
