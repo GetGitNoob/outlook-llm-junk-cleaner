@@ -20,7 +20,7 @@ BLOCKLIST_FILE = BASE_DIR / "blocked_domains.txt"
 FAKEWIN_LOG_FILE = BASE_DIR / "fakewin_scan_log.jsonl"
 STATS_FILE = BASE_DIR / "stats.json"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:8082/v1/chat/completions"
-DEFAULT_OLLAMA_MODEL = "qwen3.8-27b"
+DEFAULT_OLLAMA_MODEL = "qwen4-35b-a3b"
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 SCOPES = ["Mail.ReadWrite"]
 
