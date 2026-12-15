@@ -18,6 +18,8 @@ CONFIG_FILE = BASE_DIR / "config.json"
 CACHE_FILE = BASE_DIR / "token_cache.bin"
 BLOCKLIST_FILE = BASE_DIR / "blocked_domains.txt"
 FAKEWIN_LOG_FILE = BASE_DIR / "fakewin_scan_log.jsonl"
+SPAM_SENDER_LOG_FILE = BASE_DIR / "spam_sender_log.jsonl"
+BLOCKLIST_CANDIDATES_FILE = BASE_DIR / "blocklist_candidates.txt"
 STATS_FILE = BASE_DIR / "stats.json"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:8082/v1/chat/completions"
 DEFAULT_OLLAMA_MODEL = "qwen4-35b-a3b"
@@ -62,7 +64,7 @@ def get_token():
         print(flow["message"])
         sys.stdout.flush()
         result = app.acquire_token_by_device_flow(flow)
-    save_cache(load_cache())
+    save_cache(app.token_cache)
     if "access_token" not in result:
         raise SystemExit(f"Token-Fehler: {json.dumps(result, indent=2, ensure_ascii=False)}")
     return result["access_token"]
@@ -537,6 +539,111 @@ def append_fakewin_log(entries):
             entry["logged_at"] = now
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+
+# --- SPAM-SENDER-LOG & BLOCKLISTEN-KANDIDATEN ---
+
+# Mailservices, die normale Menschen privat nutzen - deren Domains
+# zaehlen nicht als Spam-Indiz fuer eine Blockierung.
+CONSUMER_MAIL_DOMAINS = {
+    "outlook.com", "outlook.de", "outlook.at", "outlook.ch",
+    "hotmail.com", "hotmail.de", "hotmail.at", "hotmail.ch",
+    "hotmail.co.uk", "hotmail.fr", "hotmail.es", "hotmail.it",
+    "live.com", "live.de", "live.at", "live.ch", "live.co.uk", "live.nl",
+    "msn.com",
+    "gmail.com", "googlemail.com",
+    "web.de", "gmx.net", "gmx.de", "gmx.at", "gmx.ch", "gmx.info",
+    "yahoo.com", "yahoo.de", "yahoo.co.uk", "ymail.com", "rocketmail.com",
+    "icloud.com", "me.com", "mac.com",
+    "t-online.de", "freenet.de", "onlinehome.de", "arcor.de",
+    "posteo.de", "proton.me", "protonmail.com", "pm.me",
+    "bluewin.ch", "gmx.at", "a1.net", "unitybox.de", "email.at",
+}
+
+
+def append_spam_sender_log(msg, result):
+    """Schreibt jede als SPAM verschobene Mail mit Absender in die Liste."""
+    entry = {
+        "logged_at": datetime.now(timezone.utc).isoformat(),
+        "sender": sender_address(msg),
+        "domain": sender_domain(msg),
+        "subject": msg.get("subject", ""),
+        "category": result.get("category", ""),
+        "reason": result.get("reason", ""),
+    }
+    with SPAM_SENDER_LOG_FILE.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def spam_domain_analysis(min_count=3):
+    """Analyse: Domains aus dem Spam-Sender-Log zaehlen.
+
+    Domains mit mehr als min_count-1 Treffern (Default: >2) und ohne
+    Consumer-Mailservice werden als Blocklisten-Kandidaten markiert und
+    nach blocklist_candidates.txt geschrieben (uebernimmt sie nicht
+    automatisch in die aktive Blockliste).
+    """
+    if not SPAM_SENDER_LOG_FILE.exists():
+        print("Noch kein Spam-Sender-Log vorhanden - laeuft nach dem naechsten Job.")
+        return
+
+    counts = {}
+    senders = {}
+    with SPAM_SENDER_LOG_FILE.open(encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            domain = (entry.get("domain") or "").strip().lower()
+            if not domain:
+                continue
+            counts[domain] = counts.get(domain, 0) + 1
+            senders.setdefault(domain, set()).add(entry.get("sender", ""))
+
+    blocked = load_blocklist()
+    candidates = []
+    for domain, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        consumer = domain in CONSUMER_MAIL_DOMAINS or any(
+            domain.endswith("." + c) for c in CONSUMER_MAIL_DOMAINS
+        )
+        already_blocked = domain_matches(domain, blocked)
+        if count >= min_count and not consumer and not already_blocked:
+            candidates.append((domain, count))
+
+    print(f"Gesamt geloggte Spam-Sender: {sum(counts.values())} Mails, {len(counts)} Domains")
+    print(f"Schwellwert: mehr als {min_count - 1} Treffer (>= {min_count})\n")
+    print(f"{'Domain':<45} {'Treffer':>7}  Status")
+    for domain, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        consumer = domain in CONSUMER_MAIL_DOMAINS or any(
+            domain.endswith("." + c) for c in CONSUMER_MAIL_DOMAINS
+        )
+        already_blocked = domain_matches(domain, blocked)
+        if consumer:
+            status = "Consumer-Mail (ignoriert)"
+        elif already_blocked:
+            status = "bereits blockiert"
+        elif count >= min_count:
+            status = ">>> KANDIDAT"
+        else:
+            status = ""
+        print(f"{domain:<45} {count:>7}  {status}")
+
+    if candidates:
+        lines = [f"{domain}  # {count} Spam-Treffer" for domain, count in candidates]
+        BLOCKLIST_CANDIDATES_FILE.write_text(
+            "# Kandidaten fuer die Blockliste (automatische Analyse, manuell pruefen!\n"
+            "# Uebernahme mit: outlook-mail add-domain <domain>)\n"
+            + "\n".join(lines) + "\n",
+            encoding="utf-8",
+        )
+        print(f"\n{len(candidates)} Kandidaten geschrieben nach {BLOCKLIST_CANDIDATES_FILE}")
+    else:
+        print("\nKeine neuen Kandidaten (noch keine Domain mit genug Treffern).")
+
+
 # --- HAUPT-PIPELINE ---
 
 def clean_junk_pipeline(limit, apply, model=None):
@@ -570,6 +677,7 @@ def clean_junk_pipeline(limit, apply, model=None):
                 graph_move_to_deleted(msg["id"])
                 ai_deleted += 1
                 action = "ai_moved_to_trash"
+                append_spam_sender_log(msg, result)
             else:
                 action = "ai_detected"
             log_entries.append({"message_id": msg.get("id"), "subject": msg.get("subject", ""), "action": action, "reason": result.get("reason", "")})
@@ -825,6 +933,8 @@ def main():
     p_scan.add_argument("--apply", action="store_true")
     p_scan.add_argument("--json", action="store_true")
     p_scan.add_argument("--model", default=None)
+    p_spamdom = sub.add_parser("spam-domain-analysis")
+    p_spamdom.add_argument("--min-count", type=int, default=3, help="Schwelle: Domain muss >= min-count Treffer haben (Default 3 = 'mehr als 2')")
     
     args = parser.parse_args()
     
@@ -845,6 +955,8 @@ def main():
         print(json.dumps(clean_junk_pipeline(args.limit, args.apply if args.apply else False, getattr(args, "model", None)), ensure_ascii=False, indent=2))
     elif args.command == "scan-junk-fakewins":
         scan_junk_fakewins(args.limit, args.threshold, args.apply, args.json, args.model)
+    elif args.command == "spam-domain-analysis":
+        spam_domain_analysis(min_count=args.min_count)
 
 if __name__ == "__main__":
     main()

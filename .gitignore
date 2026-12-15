@@ -5,6 +5,8 @@ bridge_token
 
 # Runtime data / logs
 fakewin_scan_log.jsonl
+spam_sender_log.jsonl
+blocklist_candidates.txt
 stats.json
 *.log
 
