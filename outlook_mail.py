@@ -22,7 +22,7 @@ SPAM_SENDER_LOG_FILE = BASE_DIR / "spam_sender_log.jsonl"
 BLOCKLIST_CANDIDATES_FILE = BASE_DIR / "blocklist_candidates.txt"
 STATS_FILE = BASE_DIR / "stats.json"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:8082/v1/chat/completions"
-DEFAULT_OLLAMA_MODEL = "qwen4-35b-a3b"
+DEFAULT_OLLAMA_MODEL = "muse-glimmer-1.5-uncensored"
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 SCOPES = ["Mail.ReadWrite"]
 
@@ -300,8 +300,9 @@ def llama_cpp_available():
 
 def ollama_generate(prompt, model=None):
     url = os.environ.get("OUTLOOK_MAIL_OLLAMA_URL", DEFAULT_OLLAMA_URL)
-    model = model or os.environ.get("OUTLOOK_MAIL_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
-    
+    # Explizit gesetztes Modell hat Vorrang (--model oder Env-Var).
+    explicit_model = model or os.environ.get("OUTLOOK_MAIL_OLLAMA_MODEL") or None
+
     # Überprüfung der LLM-Verfügbarkeit (Guard Clause)
     try:
         base = url.split("/v1/", 1)[0].rstrip("/")
@@ -310,6 +311,20 @@ def ollama_generate(prompt, model=None):
             raise ConnectionError(f"LLM-Service unter {url} nicht erreichbar (HTTP {r.status_code}). LLM-Analyse übersprungen.")
     except requests.exceptions.RequestException:
         raise ConnectionError(f"Konnte LLM-Service unter {url} nicht erreichen. LLM-Analyse übersprungen.")
+
+    # Ohne explizites Modell: das (erste) geladene Modell vom Server
+    # übernehmen. Die OpenAI-kompatible API akzeptiert auch ein
+    # fehlendes model-Feld (nimmt dann das einzige Modell), die
+    # Abfrage hier macht den Job aber nach einem Modellwechsel
+    # ohne Skript-Aenderung lauffaehig.
+    if explicit_model:
+        model = explicit_model
+    else:
+        try:
+            ids = [m.get("id") for m in r.json().get("data", []) if m.get("id")]
+            model = ids[0] if ids else DEFAULT_OLLAMA_MODEL
+        except Exception:
+            model = DEFAULT_OLLAMA_MODEL
 
     # NInfer im OpenAI-Chat-API-Modus (/v1/chat/completions)
     payload = {
